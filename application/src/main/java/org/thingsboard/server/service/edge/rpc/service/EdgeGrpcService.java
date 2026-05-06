@@ -70,6 +70,7 @@ import org.thingsboard.server.service.edge.rpc.session.EdgeSessionsHolder;
 import org.thingsboard.server.service.edge.rpc.session.manager.EdgeGrpcSessionManager;
 import org.thingsboard.server.service.telemetry.TelemetrySubscriptionService;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -133,24 +134,29 @@ public class EdgeGrpcService extends EdgeRpcServiceGrpc.EdgeRpcServiceImplBase i
     public void onComponentLifecycleMsg(ComponentLifecycleMsg msg) {
         if (EntityType.TENANT.equals(msg.getEntityId().getEntityType()) && ComponentLifecycleEvent.DELETED.equals(msg.getEvent())) {
             TenantId tenantId = msg.getTenantId();
-            Lock lock = tenantLocks.remove(tenantId);
-            List<EdgeGrpcSessionManager> stragglers;
-            if (lock != null) {
-                lock.lock();
-                try {
-                    stragglers = sessions.getByTenantId(tenantId);
-                } finally {
-                    lock.unlock();
+            List<EdgeGrpcSessionManager> stragglers = new ArrayList<>();
+            tenantLocks.compute(tenantId, (_, lock) -> {
+                if (lock != null) {
+                    lock.lock();
+                    try {
+                        stragglers.addAll(sessions.getByTenantId(tenantId));
+                    } finally {
+                        lock.unlock();
+                    }
+                } else {
+                    stragglers.addAll(sessions.getByTenantId(tenantId));
                 }
-            } else {
-                stragglers = sessions.getByTenantId(tenantId);
-            }
+                return null;
+            });
             if (!stragglers.isEmpty()) {
                 log.warn("[{}] Tenant deleted but {} edge session(s) still linger - force-closing.", tenantId, stragglers.size());
                 stragglers.forEach(s -> s.closeWithError("Tenant deleted"));
             }
         } else if (EntityType.API_USAGE_STATE.equals(msg.getEntityId().getEntityType())) {
             TenantId tenantId = msg.getTenantId();
+            if (!tenantLocks.containsKey(tenantId)) {
+                return;
+            }
             if (apiUsageStateClient.getApiUsageState(tenantId).isEdgeEnabled()) {
                 return;
             }
@@ -311,7 +317,6 @@ public class EdgeGrpcService extends EdgeRpcServiceGrpc.EdgeRpcServiceImplBase i
             }
         }
         edgeIdServiceIdCache.evict(edgeId);
-        tenantLocks.computeIfPresent(tenantId, (_, lock) -> sessions.getByTenantId(tenantId).isEmpty() ? null : lock);
     }
 
     private void scheduleSyncRequestTimeout(ToEdgeSyncRequest request, UUID requestId) {
