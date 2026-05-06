@@ -100,9 +100,10 @@ public class EdgeApiUsageDisabledTest extends AbstractEdgeTest {
         EdgeImitator rejectedImitator = new EdgeImitator(EDGE_HOST, EDGE_PORT, edge.getRoutingKey(), edge.getSecret());
         rejectedImitator.connect();
 
-        TimeUnit.SECONDS.sleep(3);
-        Assert.assertFalse("Edge session must not be admitted when edge feature is disabled",
-                sessionConnected(tenantId));
+        await().during(3, TimeUnit.SECONDS)
+                .atMost(5, TimeUnit.SECONDS)
+                .untilAsserted(() -> Assert.assertFalse("Edge session must not be admitted when edge feature is disabled",
+                        sessionConnected(tenantId)));
 
         try {
             rejectedImitator.disconnect();

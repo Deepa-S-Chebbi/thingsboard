@@ -132,7 +132,7 @@ public class EdgeGrpcService extends EdgeRpcServiceGrpc.EdgeRpcServiceImplBase i
 
     @EventListener
     public void onComponentLifecycleMsg(ComponentLifecycleMsg msg) {
-        if (EntityType.TENANT.equals(msg.getEntityId().getEntityType()) && ComponentLifecycleEvent.DELETED.equals(msg.getEvent())) {
+        if (EntityType.TENANT.equals(msg.getEntityId().getEntityType()) && msg.getEvent() == ComponentLifecycleEvent.DELETED) {
             TenantId tenantId = msg.getTenantId();
             List<EdgeGrpcSessionManager> stragglers = new ArrayList<>();
             tenantLocks.compute(tenantId, (_, lock) -> {
@@ -154,19 +154,20 @@ public class EdgeGrpcService extends EdgeRpcServiceGrpc.EdgeRpcServiceImplBase i
             }
         } else if (EntityType.API_USAGE_STATE.equals(msg.getEntityId().getEntityType())) {
             TenantId tenantId = msg.getTenantId();
-            if (!tenantLocks.containsKey(tenantId)) {
-                return;
-            }
-            if (apiUsageStateClient.getApiUsageState(tenantId).isEdgeEnabled()) {
-                return;
-            }
             Lock lock = tenantLocks.get(tenantId);
             if (lock == null) {
+                // tenant has never opened an edge session, nothing to close
+                return;
+            }
+            // Optimistic check to avoid acquiring the lock when edge is still enabled.
+            if (apiUsageStateClient.getApiUsageState(tenantId).isEdgeEnabled()) {
                 return;
             }
             List<EdgeGrpcSessionManager> toClose;
             lock.lock();
             try {
+                // Re-check under the same lock used by onEdgeConnect: the state may have flipped
+                // back to ENABLED between the optimistic check and lock acquisition.
                 if (apiUsageStateClient.getApiUsageState(tenantId).isEdgeEnabled()) {
                     return;
                 }
