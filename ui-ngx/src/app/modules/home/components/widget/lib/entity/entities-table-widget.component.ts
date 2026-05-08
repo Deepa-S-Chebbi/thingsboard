@@ -267,6 +267,15 @@ export class EntitiesTableWidgetComponent extends PageComponent implements OnIni
     if (this.displayPagination) {
       this.sort.sortChange.pipe(takeUntil(this.destroy$)).subscribe(() => this.paginator.pageIndex = 0);
 
+      this.ctx.aliasController?.entityAliasesChanged.pipe(
+        takeUntil(this.destroy$)
+      ).subscribe((aliasIds) => {
+        let currentEntityAliasId = this.ctx.defaultSubscription.options.datasources?.[0]?.entityAliasId;
+        if (currentEntityAliasId && aliasIds.includes(currentEntityAliasId)) {
+          this.paginator.firstPage();
+        }
+      });
+
       this.ctx.aliasController?.filtersChanged.pipe(
         takeUntil(this.destroy$)
       ).subscribe((filters) => {
